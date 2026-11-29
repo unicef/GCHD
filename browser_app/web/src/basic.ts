@@ -8,10 +8,13 @@ import { Country, Table, querySummary } from "./duck";
 import type { BBox } from "./geo";
 import { fitBBox, setExportName, showChoropleth, showOutline, showRaster } from "./map";
 import { hazardPixelMap } from "./raster/engine";
+import { topBars } from "./charts";
+import { downloadCsv } from "./csv";
 import { escapeHtml, resultBlock } from "./ui";
 
 import {
   DEFAULT_STATE, Level, Pop, Sex, State, VALUE_LABELS, Value, popLabel, popSql, profileSql, stateToHash, unitSql, valuesFor,
+  wideSql,
 } from "./basic_query";
 export { hashToState } from "./basic_query";
 
@@ -34,10 +37,11 @@ export function initBasic(deps: BasicDeps) {
     adm1Row: $("b_adm1Row"), hazard: $<HTMLSelectElement>("b_hazard"), hazardRow: $("b_hazardRow"),
     pop: $<HTMLSelectElement>("b_pop"), sex: $<HTMLSelectElement>("b_sex"), value: $<HTMLSelectElement>("b_value"),
     layer: $<HTMLInputElement>("b_layer"), layerRow: $("b_layerRow"),
-    info: $("b_info"), profile: $("b_profile"), results: $("basicResults"),
+    info: $("b_info"), charts: $("b_charts"), profile: $("b_profile"), results: $("basicResults"),
   };
   let state: State = { ...DEFAULT_STATE };
   let hazards: { code: string; name: string }[] = [];
+  let hasAdm2 = true;
   let run = 0;   // drops stale renders when controls change quickly
   const layerCache = new Map<string, Awaited<ReturnType<typeof hazardPixelMap>>>();
 
@@ -91,8 +95,13 @@ export function initBasic(deps: BasicDeps) {
     el.adm1.innerHTML = `<option value="">All</option>`
       + a1.rows.map((r) => `<option value="${escapeHtml(String(r.adm1_ucode))}">${escapeHtml(String(r.adm1_name))}</option>`).join("");
     const n2 = Number((await querySummary(`SELECT count(*) AS n FROM adm2_hazard`)).rows[0].n);
-    state = { ...state, adm1: "", ...want };
-    if (!want.level) state.level = want.level === 0 ? 0 : n2 ? 2 : 1;
+    hasAdm2 = n2 > 0;
+    // a newly chosen country opens on the country view for all children; a share link sets its own view
+    const fresh = Object.keys(want).length === 0;
+    state = fresh
+      ? { ...state, adm1: "", level: 0, pop: "u18", sex: "total", value: "exposed" }
+      : { ...state, adm1: "", ...want };
+    if (!fresh && want.level === undefined) state.level = hasAdm2 ? 2 : 1;
     if (!hazards.some((h) => h.code === state.hazard)) state.hazard = hazards[0]?.code ?? "";
     el.controls.querySelectorAll("select, input").forEach((x) => ((x as HTMLInputElement).disabled = false));
     syncControls();
@@ -105,6 +114,7 @@ export function initBasic(deps: BasicDeps) {
     const my = ++run;
     writeHash();
     el.profile.innerHTML = "";
+    el.charts.innerHTML = "";
     el.results.innerHTML = "";
     showInfo();
     try {
@@ -117,6 +127,7 @@ export function initBasic(deps: BasicDeps) {
         el.results.append(resultBlock(t, `${c.name}: ${who} exposed, all hazards`, `${c.iso3}_ADM0_all_hazards_${who}.csv`,
           [`${cap(who)} in ${c.name}: ${total}. Official GCHD summary numbers (default exposure thresholds); empty values: no data for that hazard.`],
           200, labelsFor(who)));
+        showHazardChart(t, who);
         const b = await deps.boundaries(0);
         if (my !== run) return;
         showOutline(toGeoJSON(b), outlinesGeoJSON(b));
@@ -130,14 +141,65 @@ export function initBasic(deps: BasicDeps) {
       const hz = hazards.find((h) => h.code === state.hazard)?.name ?? state.hazard;
       const where = state.adm1 ? `${el.adm1.selectedOptions[0]?.text}, ` : "";
       const noData = t.rows.filter((r) => r.status).length;
+      const all = allHazards(c, who);
       el.results.append(resultBlock(t, `${hz}: ${who} exposed by ADM${state.level} (${where}${c.name})`,
         `${c.iso3}_ADM${state.level}_${state.hazard}_${who}.csv`,
         ["Official GCHD summary numbers at the hazard's default exposure threshold.",
-          ...(noData ? [`${noData} unit(s) have no valid data (see status); they are grey on the map.`] : [])], 200, labelsFor(who)));
-      await drawMap(t, my);
+          ...(noData ? [`${noData} unit(s) have no valid data (see status); they are grey on the map.`] : [])], 200, labelsFor(who),
+        [{ label: "All hazards", title: "One row per unit; number and % exposed for every hazard, joined on the unit code",
+           run: async () => { const w = await all.table(); downloadCsv(`${all.name}.csv`, w.columns, w.rows); } }],
+        "This hazard"));
+      showCharts(t, who);
+      await drawMap(t, my, all);
     } catch (e) {
       if (my === run) deps.status(`Error: ${(e as Error).message}`);
     }
+  }
+
+  /** Country view: the number exposed for every hazard; a click maps that hazard by district. */
+  function showHazardChart(t: Table, who: string) {
+    const int = (v: number) => Math.round(v).toLocaleString();
+    el.charts.innerHTML = `<h3>${escapeHtml(cap(who))} exposed, by hazard</h3>`;
+    const grid = document.createElement("div");
+    grid.className = "chartgrid";
+    grid.append(topBars(t.rows, {
+      title: `${cap(who)} exposed`, key: "exposed", fmt: int, n: t.rows.length, caption: false,
+      name: (r) => String(r.hazard ?? r.hazard_code),
+      extra: (r) => typeof r.pct_exposed === "number" ? `${escapeHtml(Number(r.pct_exposed.toFixed(1)) + "%")} of ${escapeHtml(who)}` : "",
+      clickHint: `Click to map this hazard by ${hasAdm2 ? "district" : "region"}`,
+      onClick: (r) => {
+        state = { ...state, level: hasAdm2 ? 2 : 1, adm1: "", hazard: String(r.hazard_code) };
+        syncControls();
+        void render();
+      },
+    }));
+    el.charts.append(grid);
+  }
+
+  /** Top 10 units by number exposed, % exposed, hazard mean and hazard max (rows with no valid data left out). */
+  function showCharts(t: Table, who: string) {
+    const l = state.level;
+    const units = deps.catalog().hazards.get(state.hazard)?.collection.units;
+    const unitWord = l === 2 ? "districts (ADM2)" : "regions (ADM1)";
+    const int = (v: number) => Math.round(v).toLocaleString();
+    const hz = (v: number) => Number(v.toPrecision(3)).toLocaleString();
+    const base = {
+      name: (r: Record<string, unknown>) => String(r[`adm${l}_name`] ?? r[`adm${l}_ucode`]),
+      sub: l === 2 ? (r: Record<string, unknown>) => String(r.adm1_name ?? "") : undefined,
+      extra: (r: Record<string, unknown>) => `${escapeHtml(cap(who))}: ${typeof r.population === "number" ? int(r.population) : "unknown"}`,
+      onClick: (r: Record<string, unknown>) => void showProfile(String(r[`adm${l}_ucode`])),
+    };
+    const where = state.adm1 ? ` in ${el.adm1.selectedOptions[0]?.text}` : "";
+    el.charts.innerHTML = `<h3>Top 10 ${unitWord}${escapeHtml(where)}</h3>`;
+    const grid = document.createElement("div");
+    grid.className = "chartgrid";
+    grid.append(
+      topBars(t.rows, { ...base, title: `${cap(who)} exposed`, key: "exposed", fmt: int }),
+      topBars(t.rows, { ...base, title: `% of ${who} exposed`, key: "pct_exposed", fmt: (v) => `${Number(v.toFixed(1))}%` }),
+      topBars(t.rows, { ...base, title: /binary/i.test(units ?? "") ? "Hazard mean (share of the area affected, 0-1)" : `Hazard mean${units ? ` (${units})` : ""}`, key: "hazard_mean", fmt: hz }),
+      topBars(t.rows, { ...base, title: `Hazard max${units ? ` (${units})` : ""}`, key: "hazard_max", fmt: hz }),
+    );
+    el.charts.append(grid);
   }
 
   function labelsFor(who: string): Record<string, string> {
@@ -145,7 +207,28 @@ export function initBasic(deps: BasicDeps) {
       hazard_max: "hazard max", exposure_index: "exposure index", exposure_class: "exposure class" };
   }
 
-  async function drawMap(t: Table, my: number) {
+  /** The all-hazards download for the current view (level, province, population), computed when asked for. */
+  function allHazards(c: Country, who: string) {
+    const snap = { ...state };
+    const l = snap.level;
+    const name = `${c.iso3}_ADM${l}${snap.adm1 ? `_${snap.adm1}` : ""}_all_hazards_${who}`;
+    let p: Promise<Table> | null = null;
+    const table = () => (p ??= querySummary(wideSql(snap, hazards.map((h) => h.code))).catch((e) => {
+      p = null; deps.status(`Error: ${(e as Error).message}`); throw e;
+    }));
+    const props = async () => {
+      const w = await table();
+      const m = new Map<string, Record<string, unknown>>();
+      for (const r of w.rows) {
+        const { [`adm${l}_ucode`]: u, [`adm${l}_name`]: _n, ...rest } = r;
+        m.set(String(u), rest);
+      }
+      return m;
+    };
+    return { name, table, props };
+  }
+
+  async function drawMap(t: Table, my: number, all: ReturnType<typeof allHazards>) {
     const c = deps.country()!;
     const lvl = state.level;
     let b = await deps.boundaries(lvl);
@@ -173,7 +256,8 @@ export function initBasic(deps: BasicDeps) {
       const fc = toGeoJSON(b, values);
       const unmatched = t.rows.filter((r) => !b.units.has(String(r[key]))).length;
       showChoropleth(fc, state.value, `${VALUE_LABELS[state.value]}${state.value === "exposed" || state.value === "pct_exposed" ? ` (${popLabel(state.pop, state.sex)})` : ""}`,
-        outlinesGeoJSON(b), unmatched ? `${unmatched} table rows had no boundary match` : hz, (u) => void showProfile(u));
+        outlinesGeoJSON(b), unmatched ? `${unmatched} table rows had no boundary match` : hz, (u) => void showProfile(u),
+        { label: "All hazards", thisLabel: "This hazard", name: all.name, props: all.props });
     }
     fitTo(b, c);
     deps.status("Ready.");

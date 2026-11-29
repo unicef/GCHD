@@ -63,6 +63,27 @@ export function profileSql(level: Level, ucode: string, pop: Pop, sex: Sex): str
     ORDER BY exposed DESC NULLS LAST, hazard`;
 }
 
+/** Column names of the all-hazards export for one hazard code. */
+export const wideCols = (code: string) => ({ exposed: `${code}_exposed`, pct: `${code}_pct_exposed` });
+
+/** All hazards side by side, one row per unit (ADM1 or ADM2, with the same province filter as the view), joined on
+ *  the unit code: for each hazard the number and % exposed of the chosen population; empty where the hazard has no
+ *  valid data (status not ''). */
+export function wideSql(s: State, codes: string[]): string {
+  const c = columnsFor(s.pop, s.sex);
+  const l = s.level === 2 ? 2 : 1;
+  const id = (x: string) => `"${x.replace(/"/g, '""')}"`;
+  const cell = (h: string, expr: string, as: string) =>
+    `max(CASE WHEN hazard_code = ${q(h)} AND status = '' THEN ${expr} END) AS ${id(as)}`;
+  const cols = [`adm${l}_ucode`, `any_value(adm${l}_name) AS adm${l}_name`,
+    ...(l === 2 ? ["any_value(adm1_ucode) AS adm1_ucode", "any_value(adm1_name) AS adm1_name"] : []),
+    `max(${c.pop}) AS population`,
+    ...codes.flatMap((h) => [cell(h, c.exp, wideCols(h).exposed), cell(h, `round(${c.share}, 2)`, wideCols(h).pct)])];
+  return `SELECT ${cols.join(", ")} FROM adm${l}_hazard`
+    + (l === 2 && s.adm1 ? ` WHERE adm1_ucode = ${q(s.adm1)}` : "")
+    + ` GROUP BY adm${l}_ucode ORDER BY adm${l}_ucode`;
+}
+
 /** The unit's population for the chosen group (the same on every hazard row). */
 export function popSql(level: Level, ucode: string, pop: Pop, sex: Sex): string {
   return `SELECT max(${columnsFor(pop, sex).pop}) AS population FROM adm${level}_hazard WHERE adm${level}_ucode = ${q(ucode)}`;
