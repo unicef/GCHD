@@ -64,6 +64,7 @@ details.help li, details.help p { margin: 4px 0; line-height: 1.35; }
 .result td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .result .note { font-size: 0.78rem; color: var(--muted); }
 .legend { background: #fff; padding: 6px 8px; border-radius: 5px; font-size: 0.75rem; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,.25); max-width: 220px; }
+.map-note { font-size: 0.62rem; color: var(--muted); margin: 4px 2px 0; }
 .legend i { display: inline-block; width: 14px; height: 10px; margin-right: 6px; border: 1px solid #999; }
 @media (max-width: 1000px) { main { grid-template-columns: 1fr; } #resultPane { min-height: 600px; } }
 .map-export { display: flex; gap: 4px; }

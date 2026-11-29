@@ -3,7 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { BBox } from "./geo";
 import type { Grid } from "./raster/grid";
-import { dropMenu } from "./ui";
+import { dropMenu, escapeHtml } from "./ui";
 
 // sequential ramp (light yellow -> dark red), colour-blind safe
 const RAMP = ["#ffffcc", "#ffeda0", "#fed976", "#feb24c", "#fd8d3c", "#fc4e2a", "#e31a1c", "#b10026"];
@@ -273,11 +273,18 @@ function drawScaleBar(ctx: CanvasRenderingContext2D, H: number) {
   ctx.fillText(label, x + px - ctx.measureText(label).width / 2, yb - 8);
 }
 
+/** Legend title lines: a trailing "(units)" or "(group)" goes on its own line, so the legend stays narrow. */
+export function titleLines(title: string): string[] {
+  const m = title.match(/^(.*\S)\s+(\([^()]*\))$/);
+  return m ? [m[1], m[2]] : [title];
+}
+
 function drawLegend(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: number) {
   const labels = legendLabels(s.br, s.min);
   const rows = labels.length + 1;
   const lh = 17, pad = 8, bw = 190;
-  const bh = pad * 2 + 20 + rows * lh + (s.note ? 16 : 0);
+  const tl = titleLines(s.title), th = (tl.length - 1) * 15;
+  const bh = pad * 2 + 20 + th + rows * lh + (s.note ? 16 : 0);
   const x = W - bw - 10, y = H - bh - 26;
   ctx.fillStyle = "rgba(255,255,255,0.92)";
   ctx.fillRect(x, y, bw, bh);
@@ -285,10 +292,10 @@ function drawLegend(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: numbe
   ctx.strokeRect(x, y, bw, bh);
   ctx.fillStyle = "#1d2733";
   ctx.font = "bold 12px system-ui, sans-serif";
-  ctx.fillText(s.title.length > 28 ? s.title.slice(0, 27) + "…" : s.title, x + pad, y + pad + 12);
+  tl.forEach((t, i) => ctx.fillText(t.length > 28 ? t.slice(0, 27) + "…" : t, x + pad, y + pad + 12 + i * 15));
   ctx.font = "12px system-ui, sans-serif";
   [...labels.map((l, i) => ({ l, c: classColor(i, s.br) })), { l: "no data", c: "#cccccc" }].forEach((r, i) => {
-    const yy = y + pad + 22 + i * lh;
+    const yy = y + pad + 22 + th + i * lh;
     ctx.fillStyle = r.c;
     ctx.fillRect(x + pad, yy, 16, 11);
     ctx.strokeStyle = "#999";
@@ -356,7 +363,7 @@ function addLegend(title: string, br: number[], extra?: string, min?: number) {
   legend = new L.Control({ position: "bottomright" });
   legend.onAdd = () => {
     const d = L.DomUtil.create("div", "legend");
-    const rows = [`<b>${title}</b>`];
+    const rows = [`<b>${titleLines(title).map(escapeHtml).join("<br>")}</b>`];
     legendLabels(br, min).forEach((label, i) => rows.push(`<i style="background:${classColor(i, br)}"></i>${label}`));
     rows.push(`<i style="background:#cccccc"></i>no data`);
     if (extra) rows.push(`<small>${extra}</small>`);
