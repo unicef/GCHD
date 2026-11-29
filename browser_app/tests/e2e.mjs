@@ -93,11 +93,23 @@ const basicView = async (label) => {
   const leg = await page.textContent(".legend").catch(() => "");
   console.log(`basic ${label}: ${h} | ${n} rows | ${top.slice(0, 220)} | legend: ${(leg ?? "").slice(0, 80)} | ${await page.evaluate(() => location.hash)}`);
 };
-await basicView("default");
+await basicView("default (country, all hazards)");
+console.log("controls:", await page.evaluate(() => ["b_level", "b_pop", "b_sex"].map((i) => document.getElementById(i).value).join(",")),
+  "| hazard chart:", await page.textContent("#b_charts h3"), await page.$$eval("#b_charts .topbars li", (x) => x.length), "bars");
 await page.screenshot({ path: `/tmp/claude-1000/basic_${ISO3}.png` });
 {
   const [d] = await Promise.all([page.waitForEvent("download"), page.click("#basicResults .result button")]);
-  console.log("basic CSV:", d.suggestedFilename());
+  console.log("basic ADM0 CSV:", d.suggestedFilename());
+}
+// a click on a hazard bar maps that hazard by district
+await page.click("#b_charts .topbars li >> nth=0");
+await page.waitForFunction(() => document.getElementById("b_level").value !== "0", null, { timeout: 30_000 });
+await basicView("hazard bar -> districts");
+console.log("top-10 charts:", await page.$$eval("#b_charts .topbars", (fs) => fs.map((f) => `${f.querySelector("figcaption")?.textContent}: ${f.querySelectorAll("li").length}`).join(" | ")));
+for (const item of [0, 1]) {
+  await page.click("#basicResults .result h3 button");
+  const [d] = await Promise.all([page.waitForEvent("download"), page.click(`.dropmenu button >> nth=${item}`)]);
+  console.log("basic CSV menu:", d.suggestedFilename());
 }
 // unit profile: click the middle of the map (lands on a unit for most countries)
 const box = await (await page.$("#map")).boundingBox();
