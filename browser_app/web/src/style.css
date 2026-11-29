@@ -69,3 +69,25 @@ details.help li, details.help p { margin: 4px 0; line-height: 1.35; }
 .map-export { display: flex; gap: 4px; }
 .map-export button { background: #fff; color: var(--ink); border: 1px solid #aaa; box-shadow: 0 1px 4px rgba(0,0,0,.2); padding: 3px 8px; font-size: 0.78rem; }
 .map-export button:hover { background: #e8f6fc; }
+.dropmenu { position: fixed; z-index: 2000; background: #fff; border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.18); display: flex; flex-direction: column; padding: 3px 0; min-width: 150px; }
+.dropmenu button { background: none; color: var(--ink); border: 0; border-radius: 0; text-align: left; padding: 5px 12px; font-size: 0.8rem; }
+.dropmenu button:hover, .dropmenu button:focus { background: #e8f6fc; outline: none; }
+
+/* Basic tool: top-10 bar charts */
+#b_charts > h3 { font-size: 0.9rem; margin: 14px 0 4px; }
+.chartgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
+.topbars { margin: 0; min-width: 0; }
+.topbars figcaption { font-size: 0.8rem; font-weight: 500; margin: 6px 0 4px; color: var(--ink); }
+.topbars ol { list-style: none; margin: 0; padding: 0; }
+.topbars li { display: grid; grid-template-columns: minmax(70px, 38%) 1fr; align-items: center; gap: 6px;
+  font-size: 0.74rem; height: 18px; margin-bottom: 2px; border-radius: 3px; }
+.topbars li.clickable { cursor: pointer; }
+.topbars li:hover, .topbars li:focus { background: #eef7fc; outline: none; }
+.topbars .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.topbars .track { position: relative; display: flex; align-items: center; height: 12px; border-left: 1px solid #9aa5b1; }
+.topbars .bar { display: block; height: 12px; background: #1a7fc1; border-radius: 0 4px 4px 0; min-width: 1px; flex: none; }
+.topbars .val { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.topbars .note { font-size: 0.74rem; color: var(--muted); margin: 2px 0; }
+.bar-tip { position: fixed; z-index: 2000; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.18); padding: 5px 8px; font-size: 0.76rem; max-width: 260px; color: var(--ink); }

@@ -3,6 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { BBox } from "./geo";
 import type { Grid } from "./raster/grid";
+import { dropMenu } from "./ui";
 
 // sequential ramp (light yellow -> dark red), colour-blind safe
 const RAMP = ["#ffffcc", "#ffeda0", "#fed976", "#feb24c", "#fd8d3c", "#fc4e2a", "#e31a1c", "#b10026"];
@@ -20,6 +21,14 @@ interface Shown {
   raster?: { canvas: HTMLCanvasElement; bounds: L.LatLngBounds };                  // pixel map
 }
 let shown: Shown | null = null;
+/** Extra GeoJSON download offered with the current choropleth: properties per unit code (e.g. all hazards). */
+export interface GeoJSONMore { label: string; thisLabel: string; name: string; props: () => Promise<Map<string, Record<string, unknown>>> }
+let geojsonMore: GeoJSONMore | null = null;
+function setGeojsonMore(m: GeoJSONMore | null) {
+  geojsonMore = m;
+  const b = map?.getContainer().querySelector<HTMLButtonElement>('.map-export [data-x="geojson"]');
+  if (b && !b.disabled) b.textContent = m ? "GeoJSON ▾" : "GeoJSON";
+}
 let exportName = "GCHD_map";
 export function setExportName(name: string) { exportName = name.replace(/[^\w.-]+/g, "_"); }
 
@@ -36,7 +45,15 @@ export function initMap(el: HTMLElement): L.Map {
       + `<button data-x="geojson" title="Download the mapped units and values as GeoJSON">GeoJSON</button>`;
     L.DomEvent.disableClickPropagation(d);
     d.querySelector<HTMLButtonElement>('[data-x="png"]')!.onclick = () => exportPng();
-    d.querySelector<HTMLButtonElement>('[data-x="geojson"]')!.onclick = () => exportGeoJSON();
+    const gj = d.querySelector<HTMLButtonElement>('[data-x="geojson"]')!;
+    gj.onclick = () => {
+      const more = geojsonMore;
+      if (!more || !shown?.geojson) { void exportGeoJSON(); return; }
+      dropMenu(gj, [
+        { label: more.thisLabel, title: "The mapped value only", run: () => exportGeoJSON() },
+        { label: more.label, title: "Every hazard as columns, joined on the unit code", run: async () => exportGeoJSON(await more.props(), more.name) },
+      ]);
+    };
     return d;
   };
   ctl.addTo(map);
@@ -56,7 +73,7 @@ function save(blob: Blob, filename: string) {
  * The mapped units with their values (choropleths only), as GeoJSON. Each unit is built from pieces clipped
  * to the vector-tile grid; the pieces are dissolved here so the file has no tile seams.
  */
-export async function exportGeoJSON() {
+export async function exportGeoJSON(extra?: Map<string, Record<string, unknown>>, name = exportName) {
   if (!shown?.geojson) { alert("GeoJSON export is available for district / region maps (choropleths)."); return; }
   const btn = map.getContainer().querySelector<HTMLButtonElement>('.map-export [data-x="geojson"]');
   if (btn) { btn.disabled = true; btn.textContent = "…"; }
@@ -75,13 +92,15 @@ export async function exportGeoJSON() {
       }
       return {
         type: "Feature",
-        properties: { ucode: f.properties?.ucode, name: f.properties?.name, [prop]: f.properties?.[prop] ?? null },
+        properties: extra
+          ? { ucode: f.properties?.ucode, name: f.properties?.name, ...(extra.get(String(f.properties?.ucode)) ?? {}) }
+          : { ucode: f.properties?.ucode, name: f.properties?.name, [prop]: f.properties?.[prop] ?? null },
         geometry,
       };
     });
-    save(new Blob([JSON.stringify({ type: "FeatureCollection", features })], { type: "application/geo+json" }), `${exportName}.geojson`);
+    save(new Blob([JSON.stringify({ type: "FeatureCollection", features })], { type: "application/geo+json" }), `${name}.geojson`);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "GeoJSON"; }
+    if (btn) { btn.disabled = false; btn.textContent = geojsonMore ? "GeoJSON ▾" : "GeoJSON"; }
   }
 }
 
@@ -293,6 +312,7 @@ function clear() {
   if (legend) map.removeControl(legend);
   dataLayer = legend = null;
   shown = null;
+  setGeojsonMore(null);
 }
 
 /** Class breaks: quantiles of the finite values (unique, ascending), at most RAMP.length classes.
@@ -348,7 +368,7 @@ function addLegend(title: string, br: number[], extra?: string, min?: number) {
 
 /** Choropleth of one numeric property of the features. */
 export function showChoropleth(fc: GeoJSON.FeatureCollection, prop: string, title: string, outlines: GeoJSON.FeatureCollection, note?: string,
-                               onClick?: (ucode: string) => void) {
+                               onClick?: (ucode: string) => void, more?: GeoJSONMore) {
   clear();
   const vals = fc.features.map((f) => Number(f.properties?.[prop]));
   const br = breaks(vals);
@@ -367,6 +387,7 @@ export function showChoropleth(fc: GeoJSON.FeatureCollection, prop: string, titl
   dataLayer = L.layerGroup([fills, lines]).addTo(map);
   addLegend(title, br, note, min);
   shown = { title, br, min, note, geojson: fc, prop, outlines };
+  setGeojsonMore(more ?? null);
 }
 
 /** Outline only (country chosen, nothing computed yet). */

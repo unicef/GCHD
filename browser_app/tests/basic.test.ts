@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { DEFAULT_STATE, State, columnsFor, hashToState, profileSql, stateToHash, unitSql, valuesFor } from "../web/src/basic_query";
+import { DEFAULT_STATE, State, columnsFor, hashToState, profileSql, stateToHash, unitSql, valuesFor, wideSql } from "../web/src/basic_query";
 import { guardSql } from "../web/src/sqlguard";
 
 // columns of the published exposure tables (STAC table:columns)
@@ -37,6 +37,19 @@ it("unit and profile SQL pass the SQL guard and filter as asked", () => {
   expect(guardSql(p).ok).toBe(true);
   expect(p).toMatch(/WHERE adm0_ucode = 'KEN_V1'/);
   expect(unitSql({ ...s, hazard: "x' OR 1=1 --" })).toMatch(/'x'' OR 1=1 --'/);   // quoted, not injected
+});
+
+it("all-hazards export: one row per unit, two columns per hazard, same province filter", () => {
+  const s: State = { ...DEFAULT_STATE, level: 2, adm1: "BRA_035", pop: "u18", sex: "f" };
+  const sql = wideSql(s, ["river_flood_100yr", "heatwave"]);
+  expect(guardSql(sql).ok).toBe(true);
+  expect(sql).toMatch(/FROM adm2_hazard WHERE adm1_ucode = 'BRA_035' GROUP BY adm2_ucode/);
+  expect(sql).toMatch(/max\(CASE WHEN hazard_code = 'heatwave' AND status = '' THEN u18_afexp END\) AS "heatwave_exposed"/);
+  expect(sql).toMatch(/AS "river_flood_100yr_pct_exposed"/);
+  expect(sql).toMatch(/max\(u18_pop_f\) AS population/);
+  const s1 = wideSql({ ...s, level: 1 }, ["x\" y"]);
+  expect(s1).toMatch(/FROM adm1_hazard GROUP BY adm1_ucode/);
+  expect(s1).toMatch(/AS "x"" y_exposed"/);
 });
 
 it("share links round-trip", () => {
