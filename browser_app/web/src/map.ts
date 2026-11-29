@@ -3,7 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { BBox } from "./geo";
 import type { Grid } from "./raster/grid";
-import { dropMenu } from "./ui";
+import { dropMenu, escapeHtml } from "./ui";
 
 // sequential ramp (light yellow -> dark red), colour-blind safe
 const RAMP = ["#ffffcc", "#ffeda0", "#fed976", "#feb24c", "#fd8d3c", "#fc4e2a", "#e31a1c", "#b10026"];
@@ -12,7 +12,13 @@ let map: L.Map;
 const OSM = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 let dataLayer: L.Layer | null = null;
 let legend: L.Control | null = null;
-const renderer = L.canvas({ padding: 0.5 });
+// Choropleth fills: each unit is pieced together from vector-tile pieces, and semi-transparent pieces leave
+// faint anti-aliasing seams where they meet. So fills are drawn opaque (with a hairline in the fill colour
+// to close the seams) on their own pane, and the whole pane is made translucent at once.
+const FILL_OPACITY = 0.75;
+let fillRenderer: L.Renderer;
+// Unit outlines: a pane above the fills that ignores the mouse, so hover and click reach the fills below.
+let lineRenderer: L.Renderer;
 
 // what is on the map now, for export
 interface Shown {
@@ -34,6 +40,14 @@ export function setExportName(name: string) { exportName = name.replace(/[^\w.-]
 
 export function initMap(el: HTMLElement): L.Map {
   map = L.map(el, { preferCanvas: true, worldCopyJump: true }).setView([10, 20], 2);
+  const fills = map.createPane("fills");
+  fills.style.zIndex = "401";                         // above overlays (raster images, 400)
+  fills.style.opacity = String(FILL_OPACITY);
+  fillRenderer = L.canvas({ padding: 0.5, pane: "fills" });
+  const lines = map.createPane("lines");
+  lines.style.zIndex = "402";
+  lines.style.pointerEvents = "none";
+  lineRenderer = L.canvas({ padding: 0.5, pane: "lines" });
   // crossOrigin: OSM tiles allow CORS, so they can be drawn into the exported PNG
   L.tileLayer(OSM, {
     maxZoom: 12, attribution: "© OpenStreetMap contributors", crossOrigin: "anonymous",
@@ -159,14 +173,25 @@ function tracePolys(ctx: CanvasRenderingContext2D, g: GeoJSON.Geometry) {
 
 function drawData(ctx: CanvasRenderingContext2D, s: Shown) {
   if (s.geojson && s.prop) {
-    ctx.globalAlpha = 0.75;
+    // opaque fills on a layer of their own, then the layer at FILL_OPACITY (no seams; see fillRenderer)
+    const off = document.createElement("canvas");
+    off.width = ctx.canvas.width; off.height = ctx.canvas.height;
+    const o = off.getContext("2d")!;
+    o.setTransform(ctx.getTransform());
+    o.lineWidth = 0.6;
+    o.lineJoin = "round";
     for (const f of s.geojson.features) {
-      ctx.beginPath();
-      tracePolys(ctx, f.geometry);
-      ctx.fillStyle = colorFor(Number(f.properties?.[s.prop]), s.br);
-      ctx.fill("evenodd");
+      o.beginPath();
+      tracePolys(o, f.geometry);
+      o.fillStyle = o.strokeStyle = colorFor(Number(f.properties?.[s.prop]), s.br);
+      o.fill("nonzero");
+      o.stroke();
     }
-    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = FILL_OPACITY;
+    ctx.drawImage(off, 0, 0);
+    ctx.restore();
     ctx.strokeStyle = "#555";
     ctx.lineWidth = 0.6;
     ctx.lineJoin = "round";
@@ -273,11 +298,18 @@ function drawScaleBar(ctx: CanvasRenderingContext2D, H: number) {
   ctx.fillText(label, x + px - ctx.measureText(label).width / 2, yb - 8);
 }
 
+/** Legend title lines: a trailing "(units)" or "(group)" goes on its own line, so the legend stays narrow. */
+export function titleLines(title: string): string[] {
+  const m = title.match(/^(.*\S)\s+(\([^()]*\))$/);
+  return m ? [m[1], m[2]] : [title];
+}
+
 function drawLegend(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: number) {
   const labels = legendLabels(s.br, s.min);
   const rows = labels.length + 1;
   const lh = 17, pad = 8, bw = 190;
-  const bh = pad * 2 + 20 + rows * lh + (s.note ? 16 : 0);
+  const tl = titleLines(s.title), th = (tl.length - 1) * 15;
+  const bh = pad * 2 + 20 + th + rows * lh + (s.note ? 16 : 0);
   const x = W - bw - 10, y = H - bh - 26;
   ctx.fillStyle = "rgba(255,255,255,0.92)";
   ctx.fillRect(x, y, bw, bh);
@@ -285,10 +317,10 @@ function drawLegend(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: numbe
   ctx.strokeRect(x, y, bw, bh);
   ctx.fillStyle = "#1d2733";
   ctx.font = "bold 12px system-ui, sans-serif";
-  ctx.fillText(s.title.length > 28 ? s.title.slice(0, 27) + "…" : s.title, x + pad, y + pad + 12);
+  tl.forEach((t, i) => ctx.fillText(t.length > 28 ? t.slice(0, 27) + "…" : t, x + pad, y + pad + 12 + i * 15));
   ctx.font = "12px system-ui, sans-serif";
   [...labels.map((l, i) => ({ l, c: classColor(i, s.br) })), { l: "no data", c: "#cccccc" }].forEach((r, i) => {
-    const yy = y + pad + 22 + i * lh;
+    const yy = y + pad + 22 + th + i * lh;
     ctx.fillStyle = r.c;
     ctx.fillRect(x + pad, yy, 16, 11);
     ctx.strokeStyle = "#999";
@@ -356,7 +388,7 @@ function addLegend(title: string, br: number[], extra?: string, min?: number) {
   legend = new L.Control({ position: "bottomright" });
   legend.onAdd = () => {
     const d = L.DomUtil.create("div", "legend");
-    const rows = [`<b>${title}</b>`];
+    const rows = [`<b>${titleLines(title).map(escapeHtml).join("<br>")}</b>`];
     legendLabels(br, min).forEach((label, i) => rows.push(`<i style="background:${classColor(i, br)}"></i>${label}`));
     rows.push(`<i style="background:#cccccc"></i>no data`);
     if (extra) rows.push(`<small>${extra}</small>`);
@@ -374,8 +406,12 @@ export function showChoropleth(fc: GeoJSON.FeatureCollection, prop: string, titl
   const br = breaks(vals);
   const min = Math.min(...vals.filter(Number.isFinite));
   const fills = L.geoJSON(fc, {
-    renderer,
-    style: (f) => ({ stroke: false, fillOpacity: 0.75, fillColor: colorFor(Number(f?.properties?.[prop]), br) }),
+    renderer: fillRenderer,
+    pane: "fills",
+    style: (f) => {
+      const c = colorFor(Number(f?.properties?.[prop]), br);
+      return { stroke: true, color: c, weight: 0.6, opacity: 1, fillOpacity: 1, fillColor: c, fillRule: "nonzero" };
+    },
     onEachFeature: (f, layer) => {
       const v = Number(f.properties?.[prop]);
       layer.bindTooltip(`${f.properties?.name ?? f.properties?.ucode}<br>${title}: ${Number.isFinite(v) ? fmt(v) : "no data"}`
@@ -383,7 +419,7 @@ export function showChoropleth(fc: GeoJSON.FeatureCollection, prop: string, titl
       if (onClick) layer.on("click", () => onClick(String(f.properties?.ucode)));
     },
   } as L.GeoJSONOptions);
-  const lines = L.geoJSON(outlines, { renderer, interactive: false, style: () => ({ color: "#555", weight: 0.6 }) } as L.GeoJSONOptions);
+  const lines = L.geoJSON(outlines, { renderer: lineRenderer, pane: "lines", interactive: false, style: () => ({ color: "#555", weight: 0.6 }) } as L.GeoJSONOptions);
   dataLayer = L.layerGroup([fills, lines]).addTo(map);
   addLegend(title, br, note, min);
   shown = { title, br, min, note, geojson: fc, prop, outlines };
@@ -394,11 +430,12 @@ export function showChoropleth(fc: GeoJSON.FeatureCollection, prop: string, titl
 export function showOutline(fc: GeoJSON.FeatureCollection, outlines: GeoJSON.FeatureCollection) {
   clear();
   const fills = L.geoJSON(fc, {
-    renderer,
-    style: () => ({ stroke: false, fillColor: "#1cabe2", fillOpacity: 0.08 }),
+    renderer: fillRenderer,
+    pane: "fills",
+    style: () => ({ stroke: false, fillColor: "#1cabe2", fillOpacity: 0.1 }),
     onEachFeature: (f, layer) => layer.bindTooltip(String(f.properties?.name ?? ""), { sticky: true }),
   } as L.GeoJSONOptions);
-  const lines = L.geoJSON(outlines, { renderer, interactive: false, style: () => ({ color: "#1cabe2", weight: 1 }) } as L.GeoJSONOptions);
+  const lines = L.geoJSON(outlines, { renderer: lineRenderer, pane: "lines", interactive: false, style: () => ({ color: "#1cabe2", weight: 1 }) } as L.GeoJSONOptions);
   dataLayer = L.layerGroup([fills, lines]).addTo(map);
 }
 
@@ -438,7 +475,7 @@ export function showRaster(g: Grid, values: Float32Array, title: string, mask?: 
   ctx.putImageData(img, 0, 0);
   const bounds: L.LatLngBoundsExpression = [[bottom, g.x0], [top, g.x0 + g.width * g.dx]];
   const layers: L.Layer[] = [L.imageOverlay(canvas.toDataURL(), bounds, { opacity: 0.85 })];
-  if (outlines) layers.push(L.geoJSON(outlines, { renderer, interactive: false, style: () => ({ color: "#555", weight: 0.6 }) } as L.GeoJSONOptions));
+  if (outlines) layers.push(L.geoJSON(outlines, { renderer: lineRenderer, pane: "lines", interactive: false, style: () => ({ color: "#555", weight: 0.6 }) } as L.GeoJSONOptions));
   dataLayer = L.layerGroup(layers).addTo(map);
   const min = finite.reduce((a, b) => Math.min(a, b), Infinity);
   addLegend(title, br, note, min);
