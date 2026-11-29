@@ -24,6 +24,9 @@ Choose a country, then:
 What you get:
 
 - **The view:** every change redraws the table (with CSV) and the map (PNG and GeoJSON export work as in the AI tool).
+- **Starting view:** a newly loaded country opens on the country view (ADM0) for all children. Its bar chart shows the number exposed for every hazard; click a bar to map that hazard by district. A share link opens its own view instead.
+- **Top 10 charts (ADM1/ADM2):** under the hazard card, four small bar charts rank the units (in the chosen province, if any) by the number exposed, % exposed, hazard mean and hazard max. Hover for details; click a bar for the unit's all-hazards profile. Units with no valid data are left out. When ten or more units tie for the highest value (e.g. many at 100% exposed, or the max of a binary hazard), the chart says so instead of drawing ten equal bars.
+- **Downloads (ADM1/ADM2):** the **CSV** and **GeoJSON** buttons offer **This hazard** (the table or the mapped value) or **All hazards**: one row (or feature) per unit, joined on the unit code, with `<hazard_code>_exposed` and `<hazard_code>_pct_exposed` for every hazard, for the chosen population and province. Empty cells mean that hazard has no valid data for the unit.
 - **Info panel:** shows the hazard's description, exposure rule, period, resolution and source, and its AGENTS.md usage notes.
 - **Unit profile:** clicking a unit on the map shows all its hazards.
 - **No-data rows:** rows with a `status` (for example 'No Data') keep their status and are grey on the map.
