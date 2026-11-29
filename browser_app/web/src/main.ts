@@ -325,8 +325,12 @@ async function loadCountry(c: Country, want: Parameters<typeof basic.onCountry>[
     el.chat.innerHTML = "";
     el.results.innerHTML = "";
     fitBBox(c.bbox as BBox);
-    const b = await boundaries(1).catch(() => boundaries(0));
-    showOutline(toGeoJSON(b), outlinesGeoJSON(b));
+    // the AI tool starts from the province outlines; the Basic tool draws its own view (the country
+    // outline by default), so it does not wait for ADM1 boundaries it may never show
+    if (tab !== "basic") {
+      const b = await boundaries(1).catch(() => boundaries(0));
+      showOutline(toGeoJSON(b), outlinesGeoJSON(b));
+    }
     el.countryInfo.textContent = `${c.name}: ${rowCounts.adm2_hazard.toLocaleString()} ADM2 rows, ${rowCounts.adm1_hazard.toLocaleString()} ADM1 rows loaded.`;
     addMsg("system", `${c.name} loaded. Ask a question about hazards and children (or people) exposed, by country, ADM1 or ADM2.`);
     status("Ready.");
