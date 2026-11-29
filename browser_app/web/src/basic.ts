@@ -249,7 +249,12 @@ export function initBasic(deps: BasicDeps) {
       }
       if (my !== run) return;
       const unit = deps.catalog().hazards.get(state.hazard)?.collection.units;
-      showRaster(px.grid, px.values, hz, px.mask, `Hazard layer for display${unit ? ` (${unit})` : ""}; the table has the official numbers.`, outlinesGeoJSON(b));
+      // the units go in the legend title; the caveat goes under the map, so the legend stays small
+      showRaster(px.grid, px.values, `${hz}${unit ? ` (${unit})` : ""}`, px.mask, undefined, outlinesGeoJSON(b));
+      const note = document.createElement("p");
+      note.className = "map-note";
+      note.textContent = "The hazard layer is shown for display only; the table has the official numbers.";
+      el.results.prepend(note);
     } else {
       const values = new Map<string, Record<string, unknown>>();
       for (const r of t.rows) values.set(String(r[key]), { [state.value]: r[state.value] });
