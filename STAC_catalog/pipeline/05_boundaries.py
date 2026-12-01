@@ -1,4 +1,4 @@
-"""Step 5 (optional): rebuild the administrative boundary GeoParquet files (ADM0/1/2) from source.
+"""Step 5 (optional): rebuild the administrative boundary GeoParquet and PMTiles files (ADM0/1/2) from source.
 
 The catalog (08_build_stac.py) references the published copies on Azure
 (public/GCHD_portolan/adm{0,1,2}/adm{0,1,2}.parquet + .pmtiles); this step only matters when the
@@ -15,19 +15,39 @@ Sources
 
 Outputs  work/out/boundaries/adm{0,1,2}/adm{0,1,2}.parquet  - GeoParquet 1.1, ZSTD, bbox covering,
          Hilbert-ordered (written by geoparquet-io).
+         work/out/boundaries/adm{0,1,2}/adm{0,1,2}.pmtiles  - vector tiles, one layer named adm{0,1,2}
+         (what the STAC Browser map and the GCHD data assistant draw).
+
+PMTiles are built by geoparquet-io's create_pmtiles, which runs tippecanoe (must be on PATH; v2.49.0
+built the published set) with the options Portolan's `add --pmtiles` used for the files published on
+2026-11-17:  -zg --simplify-only-low-zooms --no-simplification-of-shared-nodes --no-tile-size-limit
+--drop-densest-as-needed  (zoom range auto-detected: 0-10 for all three levels). Rebuilt from the
+published GeoParquet, the tiles are byte-identical to the published ones; only the metadata strings
+holding local paths differ, so the file checksum changes on every rebuild.
+
+Publishing is manual: upload the new files to Azure (a new path under public/gchd_cog/, as the files in
+public/GCHD_portolan/ are not overwritten), point tables.base in config/catalog.yaml at it, and copy the
+printed checksum / zoom / center lines into tables.boundaries there.
 
 Inputs are expected in work/src/ (boundaries_adm2_v2/) and work/out/gchd_tables/boundaries/
 (GeoRepo GeoJSON converted with gpio), and the ADM2 exposure table from step 6.
 
-Usage: ../.venv/bin/python pipeline/05_boundaries.py
+Usage: ../.venv/bin/python pipeline/05_boundaries.py               GeoParquet, then PMTiles
+       ../.venv/bin/python pipeline/05_boundaries.py --tiles-only  PMTiles from the existing GeoParquet
+                                                     [--src DIR]   (DIR/adm{n}/adm{n}.parquet; default
+                                                                    work/out/boundaries)
 """
 from __future__ import annotations
 
+import argparse
 import subprocess
 from pathlib import Path
 
 import duckdb
 import yaml
+
+import _path  # noqa: F401  (STAC_catalog/ on sys.path)
+from gchd_stac.portolan import sha256_multihash
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_ADM2 = ROOT / "work" / "src" / "boundaries_adm2_v2"
@@ -79,8 +99,37 @@ def fix_extent(con, tbl: str) -> None:
         print(f"  {tbl}: fixed extent of {ucode}")
 
 
+def build_pmtiles(src_dir: Path, lvl: int) -> None:
+    """adm{lvl}.parquet -> adm{lvl}.pmtiles next to it; prints the catalog.yaml values for the new file."""
+    from geoparquet_io.api.ops import create_pmtiles
+    from pmtiles.reader import MmapSource, Reader
+
+    src = src_dir / f"adm{lvl}" / f"adm{lvl}.parquet"
+    out = CATALOG / f"adm{lvl}" / f"adm{lvl}.pmtiles"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    create_pmtiles(src, out, layer=f"adm{lvl}", force=True, temporary_directory=TMP)
+    with open(out, "rb") as f:
+        h = Reader(MmapSource(f)).header()
+    center = [round(h["center_lon_e7"] / 1e7, 7), round(h["center_lat_e7"] / 1e7, 7), h["center_zoom"]]
+    print(f"adm{lvl}.pmtiles  {out.stat().st_size/1e6:7.1f} MB  -> {out.relative_to(ROOT)}\n"
+          f"    parquet: {sha256_multihash(src)}\n"
+          f"    pmtiles: {sha256_multihash(out)}\n"
+          f"    pmtiles: {{min_zoom: {h['min_zoom']}, max_zoom: {h['max_zoom']}, center: {center}}}")
+
+
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tiles-only", action="store_true", help="only build PMTiles from existing GeoParquet")
+    ap.add_argument("--src", type=Path, default=CATALOG, help="folder holding adm{n}/adm{n}.parquet")
+    args = ap.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
+    if not args.tiles_only:
+        build_parquet()
+    for lvl in (0, 1, 2):
+        build_pmtiles(args.src, lvl)
+
+
+def build_parquet() -> None:
     con = duckdb.connect()
     con.sql("INSTALL spatial; LOAD spatial; SET preserve_insertion_order=false")
     con.sql(f"CREATE TABLE exp AS SELECT DISTINCT adm0_ucode, adm1_ucode, adm2_ucode FROM '{EXPOSURE}'")
