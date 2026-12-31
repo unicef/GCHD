@@ -1822,6 +1822,10 @@ app.clientside_callback(
 )
 
 
+# The AI tab is switched off on the server until a proper login replaces the shared one.
+LOCKED_FEATURES_ENABLED = False
+
+
 @app.callback(
     Output("store-ai-auth", "data"),
     Output("ai-auth-gate",  "style"),
@@ -1833,11 +1837,7 @@ app.clientside_callback(
     prevent_initial_call=True,
 )
 def ai_authenticate(_n, user_id, password):
-    _AI_ID  = "REMOVED"
-    _AI_PWD = "REMOVED"
-    if (user_id or "").strip() == _AI_ID and (password or "") == _AI_PWD:
-        return True, {"display": "none"}, {"display": "block"}, ""
-    return False, no_update, no_update, "Incorrect credentials."
+    return False, no_update, no_update, "Sign-in is temporarily unavailable."
 
 
 @app.callback(
@@ -1850,6 +1850,8 @@ def ai_authenticate(_n, user_id, password):
 )
 def ai_classify(_n, query):
     """Phase 1: call Gemini (~1s), show confirm sentence + Computing indicator."""
+    if not LOCKED_FEATURES_ENABLED:
+        return None, "", _ai_error("Sign-in is temporarily unavailable.")
     if not query or not query.strip():
         return no_update, no_update, no_update
 
@@ -1880,6 +1882,8 @@ def ai_classify(_n, query):
 )
 def ai_execute(pending):
     """Phase 2: run the GEE function and return results."""
+    if not LOCKED_FEATURES_ENABLED:
+        return no_update, no_update, no_update
     if not pending:
         return no_update, no_update, no_update
 
