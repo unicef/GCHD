@@ -11,7 +11,6 @@ Interactive dashboard for the Global Child Hazard Database.
 | Charts | [Plotly](https://plotly.com/python/) |
 | Hazard data | [Google Earth Engine](https://earthengine.google.com/) (Python API) |
 | AI query | Google Gemini (natural language → map action) |
-| Authentication | OTP via Gmail SMTP |
 | Server | Gunicorn + Nginx |
 
 ## File Structure
@@ -22,7 +21,6 @@ web_app/
 ├── gee_core.py         # GEE authentication, tile URL generation, exposure queries
 ├── ai_core.py          # Gemini AI integration for natural language queries
 ├── config.py           # Hazard list, topics, colour palettes, admin level config
-├── auth.py             # OTP generation, validation, SQLite store, SMTP sender
 ├── requirements.txt    # Python dependencies
 ├── nginx-pixel-aid.conf
 ├── credentials/        # Secret files — see setup below (NEVER committed to git)
@@ -49,9 +47,6 @@ Create the following files in `credentials/` (excluded from git):
 |---|---|
 | `service_account.json` | GEE service account key JSON |
 | `gemini_api_key.txt` | Google Gemini API key |
-| `flask_secret.txt` | Flask session secret (any random string) |
-| `smtp_user.txt` | Gmail address used to send OTP emails |
-| `smtp_pass.txt` | Gmail app password for the SMTP account |
 
 ### 3. Google Earth Engine
 
@@ -75,5 +70,4 @@ Configure Nginx using `nginx-pixel-aid.conf` as a template. Update the `server_n
 
 ## Environment Notes
 
-- The app serves OTP-authenticated access; users must authenticate with a registered email before viewing data.
 - Gemini AI integration allows natural language queries (e.g., "show flood exposure in Ethiopia") that are translated to map layer actions.
